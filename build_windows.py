@@ -44,10 +44,19 @@ def find_plain_python():
 
 
 if os.path.isdir(os.path.join(sys.prefix, "conda-meta")) and "--here" not in sys.argv:
+    # Anaconda's Python keeps some of its pieces where the packaging tool can't find them,
+    # so the packaged Buddy wouldn't start. Use the standard python.org Python instead.
     plain = find_plain_python()
+    if not plain:
+        print("This PC only has Anaconda's Python, which doesn't package apps reliably.")
+        print("Installing the standard Python from python.org for you (just for your user)...")
+        subprocess.call(["winget", "install", "-e", "--id", "Python.Python.3.12", "--scope", "user",
+                         "--accept-package-agreements", "--accept-source-agreements"])
+        plain = find_plain_python()
     if plain:
-        print(f"Using {plain} instead of Anaconda's Python - it packages more reliably.")
+        print(f"Using {plain} - it packages more reliably than Anaconda's Python.")
         sys.exit(subprocess.call([plain, os.path.abspath(__file__), "--here"]))
+    print("Couldn't install the standard Python, so trying with Anaconda's anyway.")
 
 version = re.search(r'^VERSION = "([^"]+)"', open("pointer_buddy.py", encoding="utf-8").read(),
                     re.M).group(1)
@@ -67,7 +76,7 @@ if is_conda:
     lib_bin = os.path.join(sys.prefix, "Library", "bin")
     patterns = ["ffi*.dll", "libffi*.dll", "libcrypto*.dll", "libssl*.dll", "liblzma*.dll",
                 "libbz2*.dll", "zlib*.dll", "libexpat*.dll", "sqlite3*.dll", "libmpdec*.dll",
-                "tcl86t.dll", "tk86t.dll"]
+                "tcl8*.dll", "tk8*.dll", "libz*.dll"]
     for pattern in patterns:
         for dll in glob.glob(os.path.join(lib_bin, pattern)):
             print("  +", os.path.basename(dll))
@@ -76,6 +85,10 @@ if is_conda:
         print("  (no libffi DLL found - if the test below fails, install Python from python.org)")
 
 # --- 3. Package -------------------------------------------------------------
+env = dict(os.environ)
+if is_conda:   # like "conda activate": lets PyInstaller find Anaconda's DLLs by itself
+    env["PATH"] = os.pathsep.join([os.path.join(sys.prefix, "Library", "bin"),
+                                   os.path.join(sys.prefix, "DLLs"), sys.prefix, env.get("PATH", "")])
 step("Packaging Buddy (this takes a minute)")
 for folder in ("build", os.path.join("dist", "Pointer Buddy")):
     shutil.rmtree(folder, ignore_errors=True)
@@ -83,12 +96,12 @@ cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowe
        "--name", "Pointer Buddy", "--icon", "buddy.ico",
        "--add-data", "sounds;sounds", "--add-data", "buddy.ico;.",
        "--hidden-import", "faulthandler"] + extra + ["pointer_buddy.py"]
-if subprocess.call(cmd) != 0:
+if subprocess.call(cmd, env=env) != 0:
     fail("PyInstaller couldn't package Buddy (see the messages above)")
 exe = os.path.join("dist", "Pointer Buddy", "Pointer Buddy.exe")
 
 # --- 4. Make sure the packaged app actually starts --------------------------
-step("Testing the packaged app")
+step("Testing the packaged app (if an error box pops up, click Close)")
 proc = subprocess.Popen([exe, "--selftest"])
 try:
     ok = proc.wait(timeout=60) == 0
@@ -99,9 +112,9 @@ if not ok:
     report = os.path.join("dist", "Pointer Buddy", "selftest.txt")
     if os.path.isfile(report):
         print(open(report, encoding="utf-8", errors="replace").read())
-    fail("the packaged Buddy doesn't start on this PC. The easiest fix is to install "
-         "Python from https://www.python.org/downloads/ and run this again with it "
-         "(build_windows.bat prefers it automatically).")
+    fail("the packaged Buddy doesn't start. Install Python from "
+         "https://www.python.org/downloads/ (tick 'Add python.exe to PATH'), then run "
+         "build_windows.bat again - it will use that Python automatically.")
 print("The packaged app starts fine.")
 
 # --- 5. Installer (Inno Setup) ---------------------------------------------
