@@ -6348,6 +6348,32 @@ class Buddy:
             c.delete(text)
 
 
+def self_test():
+    """Can this copy start? Checks the pieces that packaging sometimes leaves out."""
+    report = os.path.join(APP_DIR, "selftest.txt")
+    try:
+        import ssl  # noqa: F401  (needed for weather, updates and Claude)
+        ctypes.sizeof(INPUT)
+        root = tk.Tk()
+        root.withdraw()
+        root.update_idletasks()
+        root.destroy()
+        missing = [n for n in ("woof", "howl") if not os.path.isfile(
+            os.path.join(RES_DIR, SOUNDS_FOLDER, n + ".wav"))]
+        if missing:
+            raise FileNotFoundError(f"sounds missing: {missing}")
+        if os.path.isfile(report):
+            os.remove(report)
+        return 0
+    except Exception:
+        try:
+            with open(report, "w", encoding="utf-8") as f:
+                f.write(traceback.format_exc())
+        except OSError:
+            pass
+        return 1
+
+
 def main():
     # With no console (pythonw), send any stray output to the log instead of nowhere
     if sys.stdout is None or sys.stderr is None:
@@ -6364,6 +6390,8 @@ def main():
         faulthandler.enable(file=crash_log)
     except Exception:
         pass
+    if "--selftest" in sys.argv:   # used by build_windows.py to check a packaged copy works
+        sys.exit(self_test())
     if relaunch_without_console():
         return          # a quiet copy is starting; this console window can close
     if "--after-update" in sys.argv:   # wait for the old copy to finish closing

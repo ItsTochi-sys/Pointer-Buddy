@@ -63,9 +63,11 @@ backup of the old version.
 ## Making installers
 
 * **Windows:** double-click `build_windows.bat`. It packages Buddy with
-  PyInstaller and builds `installer\PointerBuddySetup-<version>.exe` with
+  PyInstaller, checks the packaged app really starts, and builds
+  `installer\PointerBuddySetup-<version>.exe` with
   [Inno Setup](https://jrsoftware.org/isinfo.php) (installed for you through
-  winget if needed).
+  winget if needed). It prefers a python.org Python; with Anaconda it bundles
+  the extra DLLs Anaconda keeps in `Library\bin`.
 * **Mac:** run `bash build_mac.sh` to make `installer/PointerBuddy-<version>.dmg`.
   It isn't signed by Apple, so the first time you open it: right-click the app,
   then choose Open.
