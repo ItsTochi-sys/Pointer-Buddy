@@ -1,0 +1,12 @@
+# Personal files Buddy creates - never upload these
+api_key.txt
+buddy_settings.json
+buddy_log.txt
+*.backup.py
+*.py.new
+# Build output
+build/
+dist/
+installer/
+*.spec
+__pycache__/

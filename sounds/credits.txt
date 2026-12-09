@@ -1,0 +1,11 @@
+Buddy's sound effects are trimmed and levelled versions of free clips from
+Pixabay's sound library (Pixabay Content License):
+
+woof.wav, woof_woof.wav  <- "friendly small dog bark 1" by yodguard (535470)
+yelp.wav                 <- "dog yelp" by stu9 (352688)
+howl.wav                 <- "dog howl" by stu9 (352680)
+pant.wav                 <- "dog pant" by stu9 (352686)
+shake.wav                <- "dog shake" by freesound_community (41072)
+
+To change a sound, replace the WAV file with another one of the same name.
+If woof.wav or woof_woof.wav is missing, Buddy makes his own bark.

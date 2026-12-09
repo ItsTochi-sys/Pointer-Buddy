@@ -1,0 +1,8 @@
+*.bat text eol=crlf
+*.iss text eol=crlf
+*.sh text eol=lf
+*.py text eol=lf
+*.wav binary
+*.ico binary
+*.icns binary
+*.png binary
