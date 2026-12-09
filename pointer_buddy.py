@@ -1865,7 +1865,10 @@ apply_look()
 CAT_FUR = "#9A9AA0"
 CAT_DARK = "#6E6E74"
 CAT_LIGHT = "#E9E7E3"
-CAT_EYE = "#7FBF3F"
+CAT_EYE = "#8CC63F"
+CAT_LINE = shade(CAT_FUR, 0.42)
+CAT_SHADE = mix(CAT_FUR, CAT_DARK, 0.45)
+CAT_PINK = "#E89AA6"
 CAT_W, CAT_H = int(70 * S), int(56 * S)
 
 
@@ -2000,73 +2003,154 @@ class Cat:
             self.draw_sitting(p, now, groom=(st == "groom"),
                               swat=(now - self.swat_at < 0.4))
 
+    def ink(self, p):
+        return Ink(p, 0.7, CAT_LINE)
+
     def tail(self, p, pts, width=2.8):
-        p.outlined_stroke(*pts, fill=CAT_FUR, width=width, smooth=True)
+        """A long tapering tail with dark rings and a dark tip."""
+        cl = list(zip(pts[0::2], pts[1::2]))
+        ink = self.ink(p)
+        ink.blob(tube(cl, width * 1.05, width * 0.75), CAT_FUR)
+        ink.draw()
+        n = len(cl)
+        for i in range(1, n):
+            (ax, ay), (bx, by) = cl[i - 1], cl[i]
+            mx, my = (ax + bx) / 2, (ay + by) / 2
+            L = math.hypot(bx - ax, by - ay) or 1
+            nx, ny = -(by - ay) / L, (bx - ax) / L
+            w = width * (1.05 - 0.3 * i / n) * 0.42
+            p.stroke(mx - nx * w, my - ny * w, mx + nx * w, my + ny * w, fill=CAT_DARK, width=0.9)
+        (ax, ay), (bx, by) = cl[-2], cl[-1]
+        p.blob(*tube([((ax + 2 * bx) / 3, (ay + 2 * by) / 3), (bx, by)], width * 0.8, width * 0.7),
+               fill=CAT_DARK, outline="")
+
+    def leg(self, p, pts, color, width=2.7, paw=True):
+        cl = list(zip(pts[0::2], pts[1::2]))
+        ink = self.ink(p)
+        ink.blob(tube(cl, width, width * 0.75), color)
+        ink.draw()
+        if paw:
+            x, y = cl[-1]
+            p.oval(x - 1.9, y - 1.2, x + 2.1, y + 1.1, fill=CAT_LIGHT, outline=CAT_LINE, width=0.6)
 
     def head(self, p, hx, hy, eyes="open", tilt=0.0):
-        for ex, tip in ((-4.2, -8.5), (2.2, -9.2)):   # ears
-            p.c.create_polygon(p.pts(hx + ex - 1.6, hy - 4, hx + ex + 0.4, hy + tip,
-                                     hx + ex + 3.2, hy - 4.8),
-                               fill=CAT_FUR, outline=LINE, width=S)
-            p.c.create_polygon(p.pts(hx + ex - 0.4, hy - 4.4, hx + ex + 0.6, hy + tip + 2.2,
-                                     hx + ex + 2.2, hy - 4.8), fill="#E7A9B0", outline="")
-        p.circle(hx, hy + tilt, 6.6, fill=CAT_FUR)
-        for sx in (-2.5, 0.2):   # forehead stripes
-            p.stroke(hx + sx, hy - 6 + tilt, hx + sx + 0.6, hy - 3.6 + tilt, fill=CAT_DARK, width=1)
-        p.oval(hx + 1.5, hy + 0.5 + tilt, hx + 8.2, hy + 5.5 + tilt, fill=CAT_LIGHT, outline=None)
-        p.c.create_polygon(p.pts(hx + 6.4, hy + 1 + tilt, hx + 8.2, hy + 1 + tilt,
-                                 hx + 7.3, hy + 2.3 + tilt), fill="#E58A98", outline="")
-        ex, ey = hx + 2.6, hy - 1.2 + tilt
+        hy += tilt
+        # far ear
+        p.blob(hx + 0.6, hy - 4.6, hx + 2.6, hy - 9, hx + 3.4, hy - 10.6, hx + 3.4, hy - 10.6,
+               hx + 5.4, hy - 4.2, fill=CAT_SHADE, outline=CAT_LINE, width=0.7)
+        ink = self.ink(p)
+        ink.blob([hx - 5.8, hy - 0.4, hx - 5, hy - 4.2, hx - 1.6, hy - 6.4, hx + 2.6, hy - 6.2,
+                  hx + 5.4, hy - 3.6, hx + 6.6, hy - 1, hx + 8, hy + 0.6, hx + 8.2, hy + 2.6,
+                  hx + 6.6, hy + 4.6, hx + 3.6, hy + 5.6]
+                 + tufts(hx + 1, hy + 5.8, hx - 5.4, hy + 3.4, 4, 1.4, side=-1)
+                 + [hx - 6.2, hy + 1.8], CAT_FUR)
+        ink.draw()
+        for sx, sy, ex_, ey_ in ((-1.8, -6, -1.2, -3.6), (0.4, -6.2, 0.4, -3.8),
+                                 (2.4, -5.6, 1.8, -3.6)):          # the tabby "M" on his forehead
+            p.stroke(hx + sx, hy + sy, hx + ex_, hy + ey_, fill=CAT_DARK, width=0.9)
+        p.stroke(hx - 4.8, hy - 0.4, hx - 2.4, hy - 0.2, fill=CAT_DARK, width=0.8)
+        p.stroke(hx - 5, hy + 1.6, hx - 2.6, hy + 1.2, fill=CAT_DARK, width=0.8)
+        p.blob(hx + 2.4, hy + 0.2, hx + 5.6, hy - 0.6, hx + 7.8, hy + 0.8, hx + 7.8, hy + 2.8,
+               hx + 6.2, hy + 4.6, hx + 3.4, hy + 5.2,
+               *tufts(hx + 1.6, hy + 5.2, hx - 1.6, hy + 3.6, 2, 1, side=-1),
+               hx + 0.4, hy + 2, fill=CAT_LIGHT, outline="")                 # white muzzle
+        p.blob(hx + 6.8, hy + 0.4, hx + 8.4, hy + 0.6, hx + 8.4, hy + 0.6, hx + 7.6, hy + 1.8,
+               fill=CAT_PINK, outline=shade(CAT_PINK, 0.7), width=0.4)       # nose
+        p.stroke(hx + 7.6, hy + 1.8, hx + 7.4, hy + 2.8, hx + 6.4, hy + 3.2, fill=CAT_LINE,
+                 width=0.45, smooth=True)
+        p.stroke(hx + 7.4, hy + 2.8, hx + 8, hy + 3.2, fill=CAT_LINE, width=0.45)
+        ex, ey = hx + 2.6, hy - 1.4
         if eyes == "closed":
-            p.arc(ex - 1.8, ey - 1.6, ex + 1.8, ey + 1, 200, 140, width=1.1)
-        else:
-            p.oval(ex - 1.7, ey - 1.5, ex + 1.7, ey + 1.5, fill=CAT_EYE, outline=LINE)
-            p.oval(ex - 0.35, ey - 1.3, ex + 0.35, ey + 1.3, fill=NOSE, outline=None)
-        for dy in (-0.5, 1.2):   # whiskers
-            p.stroke(hx + 7, hy + 2.6 + tilt, hx + 12.5, hy + 2 + dy + tilt, fill="#5A5A5A",
-                     width=0.6)
+            p.arc(ex - 1.8, ey - 1.8, ex + 1.8, ey + 1, 200, 140, width=0.8, color=CAT_LINE)
+        else:     # almond eye with a slit pupil
+            p.blob(ex - 2, ey + 0.2, ex - 0.4, ey - 1.5, ex + 1.6, ey - 1.4, ex + 2.1, ey - 0.2,
+                   ex + 0.6, ey + 1.4, ex - 1, ey + 1.2, fill=CAT_EYE, outline=CAT_LINE, width=0.6)
+            p.oval(ex - 0.35, ey - 1.3, ex + 0.45, ey + 1.2, fill=NOSE, outline=None)
+            p.circle(ex + 0.9, ey - 0.6, 0.4, fill="white", outline=None)
+        for dy, ln in ((-0.6, 5.8), (0.6, 6.2), (1.8, 5.6)):   # whiskers
+            p.stroke(hx + 6.6, hy + 2.4 + dy * 0.4, hx + 6.6 + ln, hy + 1.6 + dy * 1.1,
+                     fill="#F4F2EE", width=0.35)
+        # near ear: pointed, pink inside, with a tuft
+        p.blob(hx - 5, hy - 3.6, hx - 4.6, hy - 7.4, hx - 3.2, hy - 11.4, hx - 3.2, hy - 11.4,
+               hx - 0.8, hy - 7.6, hx + 0.6, hy - 5.6, fill=CAT_FUR, outline=CAT_LINE, width=0.7)
+        p.blob(hx - 3.8, hy - 4.8, hx - 3.6, hy - 7.6, hx - 3, hy - 9.6, hx - 3, hy - 9.6,
+               hx - 1.6, hy - 7, hx - 0.8, hy - 5.6, fill=CAT_PINK, outline="")
+        p.blob(*tufts(hx - 3.6, hy - 5, hx - 1.2, hy - 5.6, 2, 1.1, side=-1), hx - 2.4, hy - 4.6,
+               fill=CAT_LIGHT, outline="")
 
     def draw_walking(self, p, now):
         step = math.sin(self.phase)
-        self.tail(p, (11, 27, 5, 22, 4, 13, 7, 9 + math.sin(now * 3) * 1.2))
-        for x, sign, col in ((16, 1, CAT_DARK), (33, -1, CAT_DARK), (13.5, -1, CAT_FUR),
-                             (35.5, 1, CAT_FUR)):
+        sway = math.sin(now * 3) * 1.2
+        self.tail(p, (11.6, 25.4, 7, 21, 6, 14, 8.6, 9.4 + sway, 11, 9 + sway))
+
+        def leg(x, sign, col, w):
             sw = step * sign * 2 * self.walk
-            p.outlined_stroke(x, 29, x + sw, 38, fill=col, width=3)
-            if col == CAT_FUR:
-                p.oval(x + sw - 1.8, 37, x + sw + 1.8, 39.2, fill=CAT_LIGHT)
-        p.oval(10, 22.5, 39, 33, fill=CAT_FUR)
-        for sx in (17, 22, 27, 32):   # tabby stripes
-            p.stroke(sx, 23.2, sx - 1.2, 27, fill=CAT_DARK, width=1.4)
+            lift = max(0.0, step * sign) * 1.4 * self.walk
+            self.leg(p, [x, 27, x + sw * 0.5, 32.6, x + sw, 37.6 - lift], col, w)
+
+        leg(17.6, 1, CAT_SHADE, 2.6)
+        leg(32, -1, CAT_SHADE, 2.5)
+        ink = self.ink(p)
+        ink.blob([10.6, 26, 11.8, 22.8, 17, 21.4, 25, 22, 31, 21, 35.6, 19.4, 39, 22, 38.4, 26.6]
+                 + tufts(37.6, 27.4, 34, 31.6, 2, 1.1, side=-1)
+                 + [29, 31.4, 22, 30.4, 16, 31.6, 12.2, 30], CAT_FUR)
+        ink.draw()
+        p.blob(12.2, 23.4, 17, 22.2, 25, 22.8, 31, 21.8, 30, 23.8, 22, 24.2, 15, 24.6,
+               fill=CAT_SHADE, outline="")
+        for sx in (15.4, 19.6, 23.8, 28):   # tabby stripes
+            p.stroke(sx, 22.4, sx - 0.6, 25.6, sx - 1.6, 27.8, fill=CAT_DARK, width=1.1,
+                     smooth=True)
+        p.blob(22, 29.4, 28, 29.8, 32, 30.4, 27, 30.8, fill=CAT_LIGHT, outline="")
+        leg(15, -1, CAT_FUR, 2.9)
+        leg(34.4, 1, CAT_FUR, 2.8)
+        p.stroke(13.6, 30.2, 14.6, 31.8, fill=CAT_DARK, width=0.8)
         self.head(p, 40, 21)
 
     def draw_sitting(self, p, now, groom=False, swat=False):
-        self.tail(p, (17, 37, 10, 38, 6.5, 35.5, 8, 33))
-        p.oval(13, 26, 28, 38.5, fill=CAT_FUR)              # haunch
-        p.oval(19, 16, 34, 37, fill=CAT_FUR)                # body
-        p.oval(27, 20, 34.5, 34, fill=CAT_LIGHT, outline=None)
-        for sy in (19, 23):
-            p.stroke(20.5, sy, 24.5, sy + 0.8, fill=CAT_DARK, width=1.3)
-        p.outlined_stroke(29, 28, 29.5, 38, fill=CAT_DARK, width=2.8)
+        # tail curled round on the ground in front of him
+        flick = math.sin(now * 2.2) * 0.8
+        self.tail(p, (16, 37.4, 22, 39, 29, 38.8, 34.6, 37.6 + flick * 0.3, 37.4, 35.6 + flick),
+                  width=2.6)
+        self.leg(p, [29.2, 27, 29.4, 33, 29.6, 37.4], CAT_SHADE, 2.6)
+        thigh = [13.4, 33, 14.6, 28, 19, 25.6, 24.4, 28, 26, 33.6, 24, 38.4, 16.6, 38.5, 13.6, 36.6]
+        ink = self.ink(p)
+        ink.blob([13, 34, 14.6, 28.4, 18.6, 22.6, 23.4, 18, 28, 14.6, 33.6, 13.8, 36.4, 18.4,
+                  35.8, 21.6] + tufts(35.6, 22.4, 34, 30, 3, 1.2, side=-1)
+                 + [33.4, 36.6, 28, 38.5, 19, 38.6, 14, 37.6], CAT_FUR)
+        ink.blob(thigh, CAT_FUR)
+        ink.draw()
+        p.blob(14.6, 30.6, 17.6, 25.4, 22.6, 20.6, 27.6, 16.6, 26.6, 20.6, 22.6, 24.6, 18, 28.6,
+               fill=CAT_SHADE, outline="")
+        for sy in (19.4, 22.6, 25.8):    # stripes over his back
+            p.stroke(20.4 + (sy - 19.4) * -0.6, sy, 23.4 + (sy - 19.4) * -0.4, sy + 1.8,
+                     fill=CAT_DARK, width=1.1)
+        p.stroke(16.6, 28.6, 19.6, 30.8, fill=CAT_DARK, width=1)
+        p.stroke(16, 32.4, 19, 34, fill=CAT_DARK, width=1)
+        p.blob(31.6, 17.6, 35.4, 19, 35.4, 22, *tufts(35.2, 22.6, 33.8, 30.6, 3, 1, side=-1),
+               32.4, 34, 30.4, 28, 30.6, 21.6, fill=CAT_LIGHT, outline="")   # white chest
+        p.oval(22, 36.4, 27.6, 38.8, fill=CAT_LIGHT, outline=CAT_LINE, width=0.6)  # back paw
         if groom:   # licking a raised paw
             lift = math.sin(now * 9) * 0.8
-            p.outlined_stroke(32, 27, 36, 22 + lift, 37, 18 + lift, fill=CAT_FUR, width=2.8,
-                              smooth=True)
-            p.oval(35.6, 16.6 + lift, 38.6, 19.4 + lift, fill=CAT_LIGHT)
+            self.leg(p, [32, 27, 35.6, 22.4 + lift, 36.8, 18.4 + lift], CAT_FUR, 2.8)
         elif swat:
-            p.outlined_stroke(32, 27, 39, 25, 43, 24, fill=CAT_FUR, width=2.8, smooth=True)
-            p.oval(41.6, 22.6, 44.6, 25.4, fill=CAT_LIGHT)
+            self.leg(p, [32, 27, 38.6, 25, 43, 24], CAT_FUR, 2.8)
         else:
-            p.outlined_stroke(32, 28, 32.5, 38, fill=CAT_FUR, width=2.8)
-            p.oval(30.7, 37, 34.3, 39.2, fill=CAT_LIGHT)
+            self.leg(p, [32.4, 26.6, 32.6, 33, 32.8, 37.4], CAT_FUR, 2.8)
         self.head(p, 34.5, 13.5, eyes="closed" if groom else "open", tilt=1.5 if groom else 0)
 
     def draw_sleeping(self, p, now):
         breathe = math.sin(now * 1.5) * 0.4
-        p.oval(12, 28 - breathe, 38, 39, fill=CAT_FUR)
-        for sx in (19, 24, 29):
-            p.stroke(sx, 28.6 - breathe, sx - 1, 31.5, fill=CAT_DARK, width=1.3)
-        p.outlined_stroke(13, 36, 22, 39, 33, 38.6, fill=CAT_FUR, width=2.8, smooth=True)
+        ink = self.ink(p)
+        ink.blob([12, 35, 13.4, 30.6 - breathe, 19, 28 - breathe, 27, 27.6 - breathe,
+                  33.6, 29.4, 37.6, 33.6, 36.6, 38, 28, 39, 18, 39, 13, 38], CAT_FUR)
+        ink.draw()
+        p.blob(13.6, 31.4 - breathe, 19, 28.8 - breathe, 27, 28.4 - breathe, 32, 30, 26, 30.6,
+               18, 31.4, fill=CAT_SHADE, outline="")
+        for sx in (18, 22.4, 26.8):
+            p.stroke(sx, 28.4 - breathe, sx - 0.8, 31.6, sx - 2, 33.4, fill=CAT_DARK, width=1.1,
+                     smooth=True)
+        # tail wrapped round the front, over his paws
+        self.tail(p, (13.4, 36, 18, 39, 26, 39.4, 33, 38.6, 37.6, 37), width=2.6)
         self.head(p, 34, 31, eyes="closed", tilt=1)
         k = (now * 0.5) % 1
         p.c.create_text(p.x(38 + k * 5), p.y(22 - k * 8), text="z",
@@ -3412,8 +3496,8 @@ class Ink:
     """Collects the parts of one piece of him (say his body), then draws a single outline
     round the lot and fills it, so it reads as one furry shape with no seams inside."""
 
-    def __init__(self, p, ow=0.75):
-        self.p, self.ow, self.parts = p, ow, []
+    def __init__(self, p, ow=0.75, line=None):
+        self.p, self.ow, self.parts, self.line = p, ow, [], line
 
     def blob(self, xy, fill):
         self.parts.append(("blob", list(xy), fill))
@@ -3422,7 +3506,7 @@ class Ink:
         self.parts.append(("oval", [x1, y1, x2, y2], fill))
 
     def draw(self):
-        p, ow, line = self.p, self.ow, OUTLINE
+        p, ow, line = self.p, self.ow, self.line or OUTLINE
         for kind, xy, _ in self.parts:          # the outline: every part, a little fatter
             if kind == "blob":
                 p.c.create_polygon(p.pts(*xy), smooth=True, fill=line, outline=line,
