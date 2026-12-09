@@ -3276,7 +3276,7 @@ class SmoothCanvas:
                 d.line(pts + [pts[0]], fill=outline, width=w)
                 if w >= 3:
                     r = w / 2
-                    for x, y in pts[::2]:
+                    for x, y in pts:
                         d.ellipse((x - r, y - r, x + r, y + r), fill=outline)
         elif kind == "arc":
             x1, y1, x2, y2 = co[:4]
