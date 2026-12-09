@@ -6357,6 +6357,13 @@ def main():
             sys.stderr = sys.stderr or log
         except OSError:
             pass
+    try:   # even a hard crash leaves a note in buddy_log.txt
+        import faulthandler
+        crash_log = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+        crash_log.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] Buddy {VERSION} starting\n")
+        faulthandler.enable(file=crash_log)
+    except Exception:
+        pass
     if relaunch_without_console():
         return          # a quiet copy is starting; this console window can close
     if "--after-update" in sys.argv:   # wait for the old copy to finish closing
