@@ -41,12 +41,13 @@ import time
 import tkinter as tk
 import traceback
 import webbrowser
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
 VERSION = "1.0.0"
-UPDATE_REPO = "ItsTochi-sys/pointer-buddy"    # where new versions are published
+UPDATE_REPO = "ItsTochi-sys/Pointer-Buddy"    # where new versions are published
 FROZEN = getattr(sys, "frozen", False)       # True when installed as "Pointer Buddy.app"
 APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 RES_DIR = getattr(sys, "_MEIPASS", APP_DIR)  # his icon and sounds
@@ -576,8 +577,19 @@ def _web_json(url, timeout=15):
 
 def latest_release():
     """(tag, notes, page_url) of the newest published version."""
-    data = _web_json(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest")
-    return data.get("tag_name", ""), (data.get("body") or "").strip(), data.get("html_url", "")
+    try:
+        data = _web_json(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest")
+        return data.get("tag_name", ""), (data.get("body") or "").strip(), data.get("html_url", "")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    # No release published yet: use the highest version tag instead.
+    tags = [t.get("name", "") for t in _web_json(f"https://api.github.com/repos/{UPDATE_REPO}/tags")]
+    tags = [t for t in tags if re.fullmatch(r"v?\d+(\.\d+)*", t)]
+    if not tags:
+        return "", "", ""
+    best = max(tags, key=version_tuple)
+    return best, "", f"https://github.com/{UPDATE_REPO}/tree/{best}"
 
 
 def download_update(tag):

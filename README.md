@@ -13,8 +13,9 @@ screen and do things for you. He always asks before clicking or typing.
 
 ## Get Buddy
 
-**Easiest:** download the newest version from the
-[Releases page](https://github.com/ItsTochi-sys/pointer-buddy/releases/latest).
+**Easiest:** on the [Pointer-Buddy page](https://github.com/ItsTochi-sys/Pointer-Buddy),
+click the green **Code** button → **Download ZIP**, then unzip it. (If a version is
+listed under **Releases**, you can download the Windows or Mac zip from there instead.)
 
 ### Windows
 1. Install Python from [python.org](https://www.python.org/downloads/) and tick
