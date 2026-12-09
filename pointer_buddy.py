@@ -1288,27 +1288,63 @@ kernel32.GetModuleHandleW.restype = wintypes.HANDLE
 shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
 
 
-class Tray:
-    """A puppy icon next to the clock. Left-click: chat. Right-click: menu."""
+class MSG(ctypes.Structure):
+    _fields_ = [("hwnd", wintypes.HWND), ("message", wintypes.UINT), ("wParam", wintypes.WPARAM),
+                ("lParam", wintypes.LPARAM), ("time", wintypes.DWORD), ("pt", wintypes.POINT),
+                ("lPrivate", wintypes.DWORD)]
 
-    def __init__(self, get_items, on_command, on_click):
-        self.get_items, self.on_command, self.on_click = get_items, on_command, on_click
-        self._proc = WNDPROC(self._wndproc)      # keep a reference so it isn't freed
-        hinst = kernel32.GetModuleHandleW(None)
-        wc = WNDCLASSW()
-        wc.lpfnWndProc = self._proc
-        wc.hInstance = hinst
-        wc.lpszClassName = "PointerBuddyTray"
-        user32.RegisterClassW(ctypes.byref(wc))
-        self.hwnd = user32.CreateWindowExW(0, "PointerBuddyTray", "Pointer Buddy", 0,
-                                           0, 0, 0, 0, None, None, hinst, None)
-        self.taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
+
+user32.GetMessageW.argtypes = [ctypes.POINTER(MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = ctypes.c_int
+user32.TranslateMessage.argtypes = [ctypes.POINTER(MSG)]
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(MSG)]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.DestroyWindow.argtypes = [wintypes.HWND]
+
+
+class Tray:
+    """A puppy icon next to the clock. Left-click: chat. Right-click: menu.
+
+    It runs in its own thread with its own Windows message loop, completely apart
+    from Buddy's windows: clicking it only drops a note in a queue that Buddy
+    reads on his next frame. (Calling the window toolkit from inside the tray's
+    menu used to make Buddy crash.)"""
+
+    def __init__(self, get_items, on_command):
+        self.get_items, self.on_command = get_items, on_command
+        self.hwnd = None
         self.icon = None
-        if os.path.isfile(ICON_FILE):
-            self.icon = user32.LoadImageW(None, ICON_FILE, 1, 0, 0, 0x10 | 0x40)
-        if not self.icon:
-            self.icon = user32.LoadIconW(None, 32512)
-        self.add()
+        self.ready = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        self.ready.wait(3)
+
+    def _run(self):
+        try:
+            self._proc = WNDPROC(self._wndproc)   # keep a reference so it isn't freed
+            hinst = kernel32.GetModuleHandleW(None)
+            wc = WNDCLASSW()
+            wc.lpfnWndProc = self._proc
+            wc.hInstance = hinst
+            wc.lpszClassName = "PointerBuddyTray"
+            user32.RegisterClassW(ctypes.byref(wc))
+            self.hwnd = user32.CreateWindowExW(0, "PointerBuddyTray", "Pointer Buddy", 0,
+                                               0, 0, 0, 0, None, None, hinst, None)
+            self.taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
+            if os.path.isfile(ICON_FILE):
+                self.icon = user32.LoadImageW(None, ICON_FILE, 1, 0, 0, 0x10 | 0x40)
+            if not self.icon:
+                self.icon = user32.LoadIconW(None, 32512)
+            self.add()
+        except Exception as e:
+            log_error(f"Tray icon: {e}")
+            return
+        finally:
+            self.ready.set()
+        msg = MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
 
     def _data(self):
         nid = NOTIFYICONDATAW()
@@ -1325,27 +1361,42 @@ class Tray:
         shell32.Shell_NotifyIconW(0, ctypes.byref(self._data()))
 
     def remove(self):
-        shell32.Shell_NotifyIconW(2, ctypes.byref(self._data()))
+        """Take the icon away and end the tray's thread."""
+        if self.hwnd:
+            user32.PostMessageW(self.hwnd, 0x0010, 0, 0)   # WM_CLOSE
+            self.thread.join(1.5)
 
     def _wndproc(self, hwnd, msg, wparam, lparam):
         try:
             if msg == WM_TRAY:
                 event = lparam & 0xFFFF
-                if event == 0x0202:                 # left click
-                    self.on_click()
+                if event == 0x0202:                 # left click: open the chat
+                    self.on_command(2)
                 elif event in (0x0205, 0x007B):     # right click / context menu
                     self.show_menu()
                 return 0
             if msg == self.taskbar_created:         # Explorer restarted: put the icon back
                 self.add()
                 return 0
-        except Exception:
-            pass
+            if msg == 0x0010:                       # WM_CLOSE
+                shell32.Shell_NotifyIconW(2, ctypes.byref(self._data()))
+                user32.DestroyWindow(hwnd)
+                return 0
+            if msg == 0x0002:                       # WM_DESTROY
+                user32.PostQuitMessage(0)
+                return 0
+        except Exception as e:
+            log_error(f"Tray: {e}")
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
     def show_menu(self):
+        try:
+            items = self.get_items()
+        except Exception as e:
+            log_error(f"Tray menu: {e}")
+            return
         menu = user32.CreatePopupMenu()
-        for item in self.get_items():
+        for item in items:
             if item is None:
                 user32.AppendMenuW(menu, 0x800, 0, None)          # separator
             else:
@@ -3654,9 +3705,8 @@ class Buddy:
     def build_tray(self):
         self.tray = None
         try:
-            self.tray = Tray(self.tray_items,
-                             lambda cmd: self.root.after(0, self.tray_command, cmd),
-                             lambda: self.root.after(0, self.tray_command, 2))
+            # Thread-safe: the tray only queues the click; Buddy handles it in his next frame
+            self.tray = Tray(self.tray_items, lambda cmd: self.ui.put(("tray", cmd)))
         except Exception as e:
             log_error(f"Tray icon failed: {e}")
 
@@ -3988,7 +4038,7 @@ class Buddy:
                            f"at {base}. All good!")
                 else:
                     msg = "Couldn't connect:\n" + "\n".join("- " + r for r in report)
-                self.root.after(0, lambda: test_label.configure(text=msg))
+                self.ui.put(("call", lambda: test_label.configure(text=msg)))
             threading.Thread(target=work, daemon=True).start()
 
         ttk.Button(t, text="Test connection to Qwen", command=test_local).grid(
@@ -4023,7 +4073,7 @@ class Buddy:
 
         def fill_voices():
             names = list_voices()
-            self.root.after(0, lambda: voice_box.configure(values=names or ["(none found)"]))
+            self.ui.put(("call", lambda: voice_box.configure(values=names or ["(none found)"])))
         threading.Thread(target=fill_voices, daemon=True).start()
 
         # -- Memory tab --
@@ -5562,6 +5612,13 @@ class Buddy:
                 self.log_add("note", "", args[0])
             elif kind == "bubble":
                 self.say(args[0], 4)
+            elif kind == "tray":
+                self.tray_command(args[0])
+            elif kind == "call":   # a background job asking to update a window
+                try:
+                    args[0]()
+                except tk.TclError:
+                    pass
             elif kind == "update_available":
                 self.update_available(*args)
             elif kind == "update_done":
