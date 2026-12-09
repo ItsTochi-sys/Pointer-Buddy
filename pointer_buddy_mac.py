@@ -586,18 +586,32 @@ def latest_release():
     # No release published yet: use the highest version tag instead.
     tags = [t.get("name", "") for t in _web_json(f"https://api.github.com/repos/{UPDATE_REPO}/tags")]
     tags = [t for t in tags if re.fullmatch(r"v?\d+(\.\d+)*", t)]
-    if not tags:
+    if tags:
+        best = max(tags, key=version_tuple)
+        return best, "", f"https://github.com/{UPDATE_REPO}/tree/{best}"
+    # No tags either: read the version written in the newest program file.
+    source = _raw_file("main")
+    found = re.search(r'^VERSION = "([^"]+)"', source, re.M)
+    if not found:
         return "", "", ""
-    best = max(tags, key=version_tuple)
-    return best, "", f"https://github.com/{UPDATE_REPO}/tree/{best}"
+    return "v" + found.group(1), "", f"https://github.com/{UPDATE_REPO}"
+
+
+def _raw_file(ref):
+    url = f"https://raw.githubusercontent.com/{UPDATE_REPO}/{ref}/{SCRIPT_NAME}"
+    req = urllib.request.Request(url, headers={"User-Agent": f"PointerBuddy/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read().decode("utf-8")
 
 
 def download_update(tag):
     """Fetch the new program file, make sure it's valid Python, keep a backup, swap it in."""
-    url = f"https://raw.githubusercontent.com/{UPDATE_REPO}/{tag}/{SCRIPT_NAME}"
-    req = urllib.request.Request(url, headers={"User-Agent": f"PointerBuddy/{VERSION}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        source = r.read().decode("utf-8")
+    try:
+        source = _raw_file(tag)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        source = _raw_file("main")                # version only exists on the main branch
     compile(source, SCRIPT_NAME, "exec")          # refuses anything that isn't valid Python
     found = re.search(r'^VERSION = "([^"]+)"', source, re.M)
     if not found or version_tuple(found.group(1)) <= version_tuple(VERSION):
