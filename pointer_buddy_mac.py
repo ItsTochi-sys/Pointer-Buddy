@@ -2634,7 +2634,53 @@ HELP_TEXT = """Here's what I can do:
 Wiggle the mouse next to me for pets, click my bed for a nap, and Ctrl+Shift+B throws my ball!"""
 
 
+def self_test():
+    """Can this copy start? Checks the pieces that packaging sometimes leaves out."""
+    report = os.path.join(DATA_DIR, "selftest.txt")
+    try:
+        import ssl  # noqa: F401  (needed for updates)
+        root = tk.Tk()
+        root.withdraw()
+        root.update_idletasks()
+        if float(root.tk.call("info", "patchlevel")[:3]) < 8.6:
+            raise RuntimeError("this Python's Tk is too old for see-through windows - "
+                               "use Python from python.org")
+        root.destroy()
+        objc()   # the bridge to macOS for click-through and the Dock icon
+        missing = [n for n in ("woof", "howl") if not os.path.isfile(
+            os.path.join(RES_DIR, SOUNDS_FOLDER, n + ".wav"))]
+        if missing:
+            raise FileNotFoundError(f"sounds missing: {missing}")
+        if os.path.isfile(report):
+            os.remove(report)
+        return 0
+    except Exception:
+        try:
+            with open(report, "w", encoding="utf-8") as f:
+                f.write(traceback.format_exc())
+        except OSError:
+            pass
+        return 1
+
+
 def main():
+    if not sys.stdout or not sys.stderr or not sys.stderr.isatty():
+        try:
+            log = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+            if not sys.stdout or not sys.stdout.isatty():
+                sys.stdout = log
+            sys.stderr = log
+        except OSError:
+            pass
+    try:   # even a hard crash leaves a note in buddy_log.txt
+        import faulthandler
+        crash_log = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+        crash_log.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] Buddy {VERSION} starting\n")
+        faulthandler.enable(file=crash_log)
+    except Exception:
+        pass
+    if "--selftest" in sys.argv:   # used by build_mac.py to check a packaged copy works
+        sys.exit(self_test())
     if detach_from_terminal():
         return          # a quiet copy is starting; Terminal can be closed
     if "--after-update" in sys.argv:   # wait for the old copy to finish closing

@@ -69,6 +69,8 @@ backup of the old version.
   winget if needed). It prefers a python.org Python; with Anaconda it bundles
   the extra DLLs Anaconda keeps in `Library\bin`.
 * **Mac:** run `bash build_mac.sh` to make `installer/PointerBuddy-<version>.dmg`.
+  It uses the Python from python.org (Anaconda's and Apple's built-in Python can't
+  draw Buddy's see-through windows) and checks the packaged app starts first.
   It isn't signed by Apple, so the first time you open it: right-click the app,
   then choose Open.
 
