@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 UPDATE_REPO = "ItsTochi-sys/Pointer-Buddy"    # where new versions are published
 FROZEN = getattr(sys, "frozen", False)       # True when installed as "Pointer Buddy.app"
 APP_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
@@ -87,6 +87,8 @@ NOSE = "#1D1818"
 TONGUE = "#E8737B"
 COLLAR = "#2F6FC0"
 TAG = "#B9C0C7"
+EAR_STYLE = "fold"  # fold, floppy or pointy
+SPOTS = False       # dalmatian-style spots
 BUBBLE_COLOR = "#FFFDF8"
 BUBBLE_EDGE = "#3A3A3A"
 TEXT_COLOR = "#222222"
@@ -630,6 +632,43 @@ def download_update(tag):
 #  Shared puppy code (same as the Windows version)
 # =====================================================================
 
+def shade(color, factor):
+    """Lighter (factor > 1) or darker (factor < 1) version of a #rrggbb colour."""
+    color = color.lstrip("#")
+    r, g, b = (int(color[i:i + 2], 16) for i in (0, 2, 4))
+    if factor < 1:
+        r, g, b = (int(v * factor) for v in (r, g, b))
+    else:
+        r, g, b = (min(255, int(v + (255 - v) * (factor - 1))) for v in (r, g, b))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def mix(a, b, t):
+    """Blend two #rrggbb colours (t=0 gives a, t=1 gives b)."""
+    a, b = a.lstrip("#"), b.lstrip("#")
+    ca = [int(a[i:i + 2], 16) for i in (0, 2, 4)]
+    cb = [int(b[i:i + 2], 16) for i in (0, 2, 4)]
+    return "#%02x%02x%02x" % tuple(int(x + (y - x) * t) for x, y in zip(ca, cb))
+
+
+def apply_look():
+    """Recompute colours that follow from his fur colour."""
+    g = globals()
+    g["FUR_DARK"] = shade(FUR, 0.86)
+    g["SPOT_COLOR"] = EAR if SPOTS else shade(FUR, 0.6)
+    g["FUR_LIGHT"] = shade(FUR, 1.12)
+    g["FUR_SHADE"] = mix(FUR, g["FUR_DARK"], 0.7)
+    g["OUTLINE"] = shade(FUR, 0.42) if sum(int(FUR[i:i + 2], 16) for i in (1, 3, 5)) < 690 \
+        else "#77706A"
+    g["PAW"] = CREAM
+    g["EAR_INNER"] = mix(EAR, "#E9A3A0", 0.55)
+    g["BROW"] = shade(FUR, 0.72)
+    g["MOUTH"] = "#4A1E1A"
+
+
+apply_look()
+
+
 def rounded_rect(c, x1, y1, x2, y2, r, **kw):
     r = max(1, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
     pts = [x1 + r, y1, x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1,
@@ -651,6 +690,107 @@ def shorten(text, limit):
         return text
     cut = text[:limit].rsplit(" ", 1)[0]
     return cut + "... (more in chat)"
+
+
+def tufts(x1, y1, x2, y2, n, depth, lean=0.35, side=1):
+    """Points along an edge from (x1, y1) to (x2, y2) with n little fur tufts sticking out.
+    side=1 puts them on the left of the direction of travel (on screen)."""
+    dx, dy = x2 - x1, y2 - y1
+    length = math.hypot(dx, dy) or 1
+    nx, ny = dy / length * side, -dx / length * side
+    out = [x1, y1]
+    for i in range(n):
+        a = (i + 0.55) / n
+        bx, by = x1 + dx * a, y1 + dy * a
+        tx = bx + nx * depth - dx / n * lean
+        ty = by + ny * depth - dy / n * lean
+        cx, cy = x1 + dx * (i + 1) / n, y1 + dy * (i + 1) / n
+        out += [tx, ty, tx, ty, cx, cy]
+    return out
+
+
+def tube(pts, w0, w1):
+    """A tapering limb or tail along a centre line, as a closed outline (for smooth drawing)."""
+    n = len(pts)
+    left, right = [], []
+    for i, (x, y) in enumerate(pts):
+        ax, ay = pts[max(i - 1, 0)]
+        bx, by = pts[min(i + 1, n - 1)]
+        dx, dy = bx - ax, by - ay
+        L = math.hypot(dx, dy) or 1
+        nx, ny = -dy / L, dx / L
+        w = (w0 + (w1 - w0) * i / max(n - 1, 1)) / 2
+        left.append((x + nx * w, y + ny * w))
+        right.append((x - nx * w, y - ny * w))
+    (x0, y0), (x1_, y1_) = pts[0], pts[1]
+    (xa, ya), (xb, yb) = pts[-2], pts[-1]
+    L0 = math.hypot(x1_ - x0, y1_ - y0) or 1
+    L1 = math.hypot(xb - xa, yb - ya) or 1
+    end = (xb + (xb - xa) / L1 * w1 * 0.45, yb + (yb - ya) / L1 * w1 * 0.45)
+    start = (x0 - (x1_ - x0) / L0 * w0 * 0.45, y0 - (y1_ - y0) / L0 * w0 * 0.45)
+    ring = left + [end] + right[::-1] + [start]
+    return [v for p in ring for v in p]
+
+
+def rotate(pts, ox, oy, angle):
+    """Turn a flat list of points round (ox, oy)."""
+    ca, sa = math.cos(angle), math.sin(angle)
+    out = []
+    for i in range(0, len(pts), 2):
+        rx, ry = pts[i] - ox, pts[i + 1] - oy
+        out += [ox + rx * ca - ry * sa, oy + rx * sa + ry * ca]
+    return out
+
+
+class Ink:
+    """Collects the parts of one piece of him (say his body), then draws a single outline
+    round the lot and fills it, so it reads as one furry shape with no seams inside."""
+
+    def __init__(self, p, ow=0.75):
+        self.p, self.ow, self.parts = p, ow, []
+
+    def blob(self, xy, fill):
+        self.parts.append(("blob", list(xy), fill))
+
+    def oval(self, x1, y1, x2, y2, fill):
+        self.parts.append(("oval", [x1, y1, x2, y2], fill))
+
+    def draw(self):
+        p, ow, line = self.p, self.ow, OUTLINE
+        for kind, xy, _ in self.parts:          # the outline: every part, a little fatter
+            if kind == "blob":
+                p.c.create_polygon(p.pts(*xy), smooth=True, fill=line, outline=line,
+                                   width=2 * ow * S)
+            else:
+                x1, y1, x2, y2 = xy
+                p.oval(x1 - ow, y1 - ow, x2 + ow, y2 + ow, fill=line, outline=None)
+        for kind, xy, fill in self.parts:       # then the fur on top
+            if kind == "blob":
+                p.c.create_polygon(p.pts(*xy), smooth=True, fill=fill, outline="", width=0)
+            else:
+                p.oval(*xy, fill=fill, outline=None)
+        self.parts = []
+
+
+HEAD_SCALE = 1.12   # puppies have big heads
+
+
+class ScaledPen:
+    """A Pen that draws everything a bit bigger (or smaller) round a centre point."""
+
+    def __init__(self, base, cx, cy, k):
+        self.base, self.cx, self.cy, self.k = base, cx, cy, k
+        self.c, self.right = base.c, base.right
+
+    def x(self, v):
+        return self.base.x(self.cx + (v - self.cx) * self.k)
+
+    def y(self, v):
+        return self.base.y(self.cy + (v - self.cy) * self.k)
+
+    def __getattr__(self, name):          # oval, blob, stroke... use our x() and y()
+        fn = getattr(type(self.base), name)
+        return lambda *a, **kw: fn(self, *a, **kw)
 
 
 class Pen:
@@ -680,9 +820,9 @@ class Pen:
     def circle(self, cx, cy, r, fill, outline=LINE, width=1):
         self.oval(cx - r, cy - r, cx + r, cy + r, fill, outline, width)
 
-    def blob(self, *xy, fill, outline=LINE):
+    def blob(self, *xy, fill, outline=LINE, width=1):
         self.c.create_polygon(self.pts(*xy), smooth=True, fill=fill,
-                              outline=outline, width=S)
+                              outline=outline, width=width * S)
 
     def stroke(self, *xy, fill, width, smooth=False):
         self.c.create_line(self.pts(*xy), fill=fill, width=width * S,
@@ -2377,82 +2517,230 @@ class Buddy:
         if t > 0:
             self.draw_bubble(c, left, head_y, t)
 
+    def paw(self, p, x, y, color=None):
+        """A paw resting on the ground at (x, y) = its front-bottom, facing right."""
+        col = color or PAW
+        p.blob(x - 4.6, y - 0.3, x - 4.2, y - 2.4, x - 1.5, y - 3.1, x + 0.6, y - 2.2,
+               x + 0.9, y - 0.2, fill=col, outline=OUTLINE, width=0.75)
+        for tx in (-1.4, -2.9):
+            p.stroke(x + tx, y - 1.1, x + tx + 0.3, y - 0.1, fill=shade(col, 0.72), width=0.45)
+
     def tail(self, p, base, pts, now, lk, width=4.2):
+        """Fluffy tail: thick at the base, a pale tuft at the tip, wagging round its base."""
         wag = math.sin(now * lk["wag_speed"]) * lk["wag_amp"]
         bx, by = base
-        ca, sa = math.cos(wag), math.sin(wag)
-        out = []
-        for x, y in pts:
-            rx, ry = x - bx, y - by
-            out += [bx + rx * ca - ry * sa, by + rx * sa + ry * ca]
-        p.outlined_stroke(*out, fill=FUR, width=width, smooth=True)
-        p.circle(out[-2], out[-1], 1.9, fill=CREAM, outline=None)
+        flat = [v for xy in pts for v in xy]
+        flat = rotate(flat, bx, by, wag)
+        cl = list(zip(flat[0::2], flat[1::2]))
+        ink = Ink(p)
+        ink.blob(tube(cl, width * 1.05, width * 0.7), FUR)
+        tx, ty = cl[-1]
+        px_, py_ = cl[-2]
+        L = math.hypot(tx - px_, ty - py_) or 1
+        ux, uy = (tx - px_) / L, (ty - py_) / L
+        w = width * 0.36
+        ink.blob([tx - uy * w, ty + ux * w, tx + ux * 1.6 - uy * w * 0.8, ty + uy * 1.6 + ux * w * 0.8,
+                  tx + ux * 3, ty + uy * 3, tx + ux * 3, ty + uy * 3,
+                  tx + ux * 1.6 + uy * w * 0.8, ty + uy * 1.6 - ux * w * 0.8,
+                  tx + uy * w, ty - ux * w], FUR)
+        ink.draw()
+        p.blob(tx - uy * w * 0.7 + ux * 0.4, ty + ux * w * 0.7 + uy * 0.4, tx + ux * 2.7, ty + uy * 2.7,
+               tx + ux * 2.7, ty + uy * 2.7, tx + uy * w * 0.7 + ux * 0.4, ty - ux * w * 0.7 + uy * 0.4,
+               tx + ux * 1.2, ty + uy * 1.2, fill=FUR_LIGHT, outline="")
 
     def limb(self, p, *xy, color=FUR, width=4.4, paw=True, smooth=False):
-        p.outlined_stroke(*xy, fill=color, width=width, smooth=smooth)
+        """A leg along the given points (top first), tapering, with a paw at the bottom."""
+        cl = list(zip(xy[0::2], xy[1::2]))
+        ink = Ink(p)
+        ink.blob(tube(cl, width, width * 0.72), color)
+        ink.draw()
         if paw:
-            x, y = xy[-2], xy[-1]
-            p.oval(x - 2.7, y - 1.6, x + 2.7, y + 2, fill=CREAM)
+            x, y = cl[-1]
+            p.oval(x - 2.5, y - 1.6, x + 2.6, y + 1.7, fill=PAW, outline=OUTLINE, width=0.7)
+            p.stroke(x + 0.3, y - 0.4, x + 0.5, y + 1.2, fill=shade(PAW, 0.72), width=0.45)
+            p.stroke(x - 1.1, y - 0.4, x - 1.0, y + 1.2, fill=shade(PAW, 0.72), width=0.45)
+
+    def leg(self, p, pts, color, width, foot=True):
+        """Like limb, but the paw sits flat on the ground facing forward."""
+        cl = list(zip(pts[0::2], pts[1::2]))
+        ink = Ink(p)
+        ink.blob(tube(cl, width, width * 0.7), color)
+        ink.draw()
+        if foot:
+            x, y = cl[-1]
+            self.paw(p, x + 2.4, y + 1.1, PAW if color == FUR else shade(PAW, 0.9))
 
     def collar(self, p, x1, y1, x2, y2):
-        p.stroke(x1, y1, x2, y2, fill=COLLAR, width=3.2)
-        p.circle(x2 + 0.6, y2 + 2.1, 1.5, fill=TAG, outline="#7D858C")
+        """Collar round his neck from the back of the neck (x1, y1) to the throat (x2, y2)."""
+        if self.neckwear() == "scarf":   # cold out: a cosy striped scarf instead
+            p.outlined_stroke(x1, y1, x2, y2, fill="#C8323C", width=4.4)
+            p.stroke(x1 + (x2 - x1) * 0.35, y1 + (y2 - y1) * 0.35 - 1.5,
+                     x1 + (x2 - x1) * 0.35, y1 + (y2 - y1) * 0.35 + 1.5, fill="white", width=1.2)
+            p.outlined_stroke(x1 + 1, y1 + 2, x1 - 1.5, y1 + 9, fill="#C8323C", width=3)
+            p.stroke(x1 - 0.6, y1 + 6.5, x1 + 0.6, y1 + 6.5, fill="white", width=1)
+            return
+        mx, my = (x1 + x2) / 2 + 0.8, (y1 + y2) / 2 + 0.3
+        p.stroke(x1, y1, mx, my, x2, y2, fill=shade(COLLAR, 0.6), width=3.2, smooth=True)
+        p.stroke(x1, y1, mx, my, x2, y2, fill=COLLAR, width=2.3, smooth=True)
+        p.stroke(x1 + 0.3, y1 - 0.5, mx + 0.2, my - 0.6, x2 - 0.1, y2 - 0.6,
+                 fill=shade(COLLAR, 1.35), width=0.5, smooth=True)
+        p.oval(mx - 0.9, my - 1.1, mx + 0.9, my + 1.1, fill="#C9CFD5", outline="#7D858C", width=0.5)
+        p.stroke(x2, y2 + 0.8, x2 + 0.2, y2 + 1.8, fill="#7D858C", width=0.5)
+        p.circle(x2 + 0.3, y2 + 3.1, 1.45, fill=TAG, outline="#7D858C", width=0.6)
+        p.circle(x2 - 0.1, y2 + 2.7, 0.4, fill="white", outline=None)
+
+    def spots(self, p, where):
+        if SPOTS:
+            for x, y, r in where:
+                p.oval(x - r * 1.2, y - r, x + r * 1.2, y + r, fill=SPOT_COLOR, outline=None)
+
+    def ears_far(self, p, hx, hy, style, flop=0.0):
+        col = shade(EAR, 0.85)
+        if style == "pointy":
+            p.blob(hx + 0.5, hy - 6, hx + 1.8, hy - 11, hx + 3.6, hy - 16.5, hx + 3.6, hy - 16.5,
+                   hx + 6.2, hy - 10, hx + 6, hy - 5, fill=col, outline=OUTLINE, width=0.75)
+        elif style == "floppy":
+            p.blob(hx + 0.5, hy - 6.5, hx + 4, hy - 8.2, hx + 6.5, hy - 6, hx + 6, hy - 3,
+                   fill=col, outline=OUTLINE, width=0.75)
+        else:
+            p.blob(hx + 0.6, hy - 7.4, hx + 1.6, hy - 12.2, hx + 4.2, hy - 13.4, hx + 6.2, hy - 10.6,
+                   hx + 4.8, hy - 9.8 + flop * 0.4, hx + 4.4, hy - 6.4, fill=col, outline=OUTLINE,
+                   width=0.75)
+
+    def ears_near(self, p, hx, hy, style, flop=0.0):
+        if style == "pointy":   # tall and pointed (husky, corgi)
+            p.blob(hx - 7.2, hy - 4.5, hx - 6.8, hy - 11, hx - 5, hy - 18 + flop * 0.3,
+                   hx - 5, hy - 18 + flop * 0.3, hx - 1.8, hy - 12, hx + 0.6, hy - 7.6,
+                   fill=EAR, outline=OUTLINE, width=0.75)
+            p.blob(hx - 5.6, hy - 6.5, hx - 5.2, hy - 11.5, hx - 4.6, hy - 15.4, hx - 4.6, hy - 15.4,
+                   hx - 2.6, hy - 11.5, hx - 1.4, hy - 8, fill=EAR_INNER, outline="")
+            p.blob(*tufts(hx - 5.4, hy - 6.6, hx - 2.2, hy - 7.6, 3, 1.4, side=-1),
+                   hx - 3.6, hy - 6.2, fill=FUR_LIGHT, outline="")
+        elif style == "floppy":   # hangs down by the cheek
+            p.blob(hx - 3.5, hy - 7.6, hx - 8, hy - 7, hx - 10.2, hy - 2, hx - 10.4, hy + 4 + flop,
+                   hx - 8.8, hy + 8 + flop, hx - 6.6, hy + 7.2 + flop, hx - 5, hy + 1,
+                   hx - 1.6, hy - 4.8, fill=EAR, outline=OUTLINE, width=0.75)
+            p.blob(hx - 8.4, hy - 3.5, hx - 9.2, hy + 2.5 + flop, hx - 8.1, hy + 6.4 + flop,
+                   hx - 7.4, hy + 1, fill=shade(EAR, 0.86), outline="")
+        else:   # stands up, tip folds forward (like the reference pup)
+            p.blob(hx - 6.2, hy - 5, hx - 6.8, hy - 10, hx - 5.4, hy - 14.2, hx - 2.8, hy - 15.4,
+                   hx + 0.4, hy - 13.8 + flop * 0.4, hx + 2.2, hy - 11.2 + flop,
+                   hx + 0.8, hy - 10.8 + flop, hx - 1.2, hy - 11.8, hx - 0.6, hy - 9.4,
+                   hx + 0.6, hy - 7.2, fill=EAR, outline=OUTLINE, width=0.75)
+            p.blob(hx - 5.2, hy - 6.4, hx - 5.6, hy - 10.4, hx - 4, hy - 12.8, hx - 2, hy - 11.8,
+                   hx - 1.6, hy - 8.8, hx - 0.6, hy - 7, fill=EAR_INNER, outline="")
+            p.blob(hx - 4.8, hy - 14.2, hx - 2.8, hy - 15.4, hx + 0.4, hy - 13.8 + flop * 0.4,
+                   hx + 2.2, hy - 11.2 + flop, hx + 0.8, hy - 10.8 + flop, hx - 1.4, hy - 12.2,
+                   hx - 3.4, hy - 12.8, fill=shade(EAR, 0.8), outline="")
+            p.stroke(hx - 4.4, hy - 12.9, hx - 1.4, hy - 12.2, hx + 0.8, hy - 10.8 + flop,
+                     fill=OUTLINE, width=0.5, smooth=True)
+            p.blob(*tufts(hx - 5.4, hy - 6.4, hx - 1.4, hy - 7.2, 3, 1.4, side=-1),
+                   hx - 3, hy - 5.6, fill=FUR_LIGHT, outline="")
 
     def draw_head(self, p, hx, hy, lk, now, flop=0.0, ears=True):
-        """Head centred at (hx, hy) in his own grid. Returns (hx, hy)."""
-        if ears:   # far ear, behind the head
-            p.blob(hx, hy - 6.5, hx + 2.5, hy - 13, hx + 6.5, hy - 12, hx + 5, hy - 7, fill=EAR)
-        p.circle(hx, hy, 10.2, fill=FUR)
-        p.oval(hx + 1.5, hy + 0.5, hx + 13, hy + 8.5, fill=CREAM)            # muzzle
-        p.oval(hx + 9.8, hy - 0.2, hx + 14, hy + 3.2, fill=NOSE, outline=None)  # nose
-        p.circle(hx + 11.3, hy + 0.6, 0.6, fill="white", outline=None)
+        """Head centred at (hx, hy) in his own grid, nose pointing right. Returns (hx, hy)."""
+        style = EAR_STYLE if EAR_STYLE in ("fold", "floppy", "pointy") else "fold"
+        p = ScaledPen(p, hx, hy, HEAD_SCALE)
+        if ears:
+            self.ears_far(p, hx, hy, style, flop)
+        ink = Ink(p)
+        ink.blob([hx - 7.6, hy - 0.6, hx - 6.8, hy - 5.4, hx - 3, hy - 8.4, hx + 2, hy - 8.8,
+                  hx + 5.4, hy - 6.6, hx + 7, hy - 3.6, hx + 9.8, hy - 2.6, hx + 12.6, hy - 1.8,
+                  hx + 14.2, hy + 0.2, hx + 14, hy + 2.6, hx + 12.4, hy + 3.8, hx + 9.6, hy + 4.6,
+                  hx + 6.8, hy + 6.2, hx + 3.4, hy + 7]
+                 + tufts(hx + 1.6, hy + 7.2, hx - 6.2, hy + 4.4, 4, 1.6, side=-1)
+                 + [hx - 7.8, hy + 2.4], FUR)
+        ink.draw()
+        p.blob(hx - 5.6, hy - 5.6, hx - 1.8, hy - 7.8, hx + 2.6, hy - 7.6, hx - 0.6, hy - 6.4,
+               hx - 4.6, hy - 4.2, fill=FUR_DARK, outline="")              # shade on top
+        if SPOTS:
+            p.circle(hx - 3.5, hy - 3.5, 1.5, fill=SPOT_COLOR, outline=None)
+            p.circle(hx - 5.2, hy + 2.2, 1.1, fill=SPOT_COLOR, outline=None)
+        # the pale blaze up his forehead, muzzle and cheek fluff
+        p.blob(hx + 2.4, hy - 8.4, hx + 3.6, hy - 8.4, hx + 6, hy - 4.6, hx + 7.6, hy - 2.8,
+               hx + 5.6, hy - 2.4, hx + 3.6, hy - 5, fill=CREAM, outline="")
+        p.blob(hx + 4.8, hy - 1.6, hx + 7.6, hy - 2.7, hx + 10.4, hy - 2.2, hx + 13.2, hy - 1.2,
+               hx + 13.8, hy + 1.8, hx + 12.2, hy + 3.6, hx + 9.4, hy + 4.4, hx + 6.6, hy + 6,
+               hx + 3, hy + 6.6, *tufts(hx + 1, hy + 6.6, hx - 3.6, hy + 4.4, 3, 1.2, side=-1),
+               hx - 1.6, hy + 2.6, hx + 2, hy + 1.2, fill=CREAM, outline="")
+        p.stroke(hx + 6.4, hy - 2.4, hx + 9, hy - 1.6, hx + 12, hy - 1.2, fill=shade(CREAM, 0.88),
+                 width=0.5, smooth=True)                                       # bridge of the nose
+        # nose
+        p.blob(hx + 11.6, hy - 1.6, hx + 13.4, hy - 2.2, hx + 15, hy - 1.2, hx + 15.2, hy + 0.8,
+               hx + 14, hy + 1.9, hx + 12.4, hy + 1.6, hx + 11.4, hy + 0.2, fill=NOSE, outline="")
+        p.blob(hx + 12.6, hy - 1.4, hx + 14, hy - 1.6, hx + 14.4, hy - 0.8, hx + 13, hy - 0.6,
+               fill=shade(NOSE, 2.6), outline="")
+        p.stroke(hx + 13.2, hy + 1.8, hx + 13, hy + 3, fill=OUTLINE, width=0.5)
 
         mouth = lk["mouth"]
+        lip = OUTLINE
         if mouth == "open":
-            p.blob(hx + 5, hy + 5.2, hx + 12, hy + 5.6, hx + 9.5, hy + 8.6, hx + 6.5, hy + 8,
-                   fill="#5A2A22")
-            p.oval(hx + 6.6, hy + 6.4, hx + 10, hy + 9.4, fill=TONGUE, outline=None)
+            p.blob(hx + 13, hy + 3, hx + 9.6, hy + 4.4, hx + 6.2, hy + 3.9, hx + 6.8, hy + 6.6,
+                   hx + 9.6, hy + 8, hx + 12, hy + 6.4, fill=MOUTH, outline=lip)
+            p.blob(hx + 7.6, hy + 6, hx + 9.6, hy + 5.4, hx + 11.4, hy + 6.2, hx + 9.6, hy + 7.6,
+                   fill=TONGUE, outline="")
         elif mouth == "yawn":
-            p.oval(hx + 5, hy + 3.6, hx + 12.5, hy + 11.5, fill="#5A2A22")
-            p.oval(hx + 6.5, hy + 8, hx + 11, hy + 11.2, fill=TONGUE, outline=None)
+            p.blob(hx + 13, hy + 3, hx + 9, hy + 3.6, hx + 5.8, hy + 4, hx + 6, hy + 8.4,
+                   hx + 9.6, hy + 11, hx + 12.4, hy + 8.6, fill=MOUTH, outline=lip)
+            p.blob(hx + 7.2, hy + 8.4, hx + 9.6, hy + 7.4, hx + 11.4, hy + 8.4, hx + 9.6, hy + 10.4,
+                   fill=TONGUE, outline="")
         elif mouth == "tongue":
-            p.oval(hx + 7, hy + 5.2, hx + 10.2, hy + 11, fill=TONGUE)
-            p.arc(hx + 5.5, hy + 2.5, hx + 12, hy + 6.8, 200, 110, width=1)
+            p.stroke(hx + 13, hy + 3, hx + 9.6, hy + 4.6, hx + 6.4, hy + 3.8, hx + 5.6, hy + 2.9,
+                     fill=lip, width=0.6, smooth=True)
+            p.blob(hx + 8.2, hy + 4.4, hx + 11, hy + 4.2, hx + 10.8, hy + 8.4, hx + 9.6, hy + 10,
+                   hx + 8.4, hy + 8.6, fill=TONGUE, outline=shade(TONGUE, 0.7))
+            p.stroke(hx + 9.6, hy + 5.2, hx + 9.6, hy + 8, fill=shade(TONGUE, 0.78), width=0.4)
+        elif mouth == "sleep":
+            p.stroke(hx + 13, hy + 3, hx + 10.4, hy + 4.2, hx + 8, hy + 4, fill=lip, width=0.6,
+                     smooth=True)
         elif mouth == "ball":
-            p.arc(hx + 6.5, hy + 3.5, hx + 12, hy + 7.2, 200, 110, width=1)
-        else:
-            p.arc(hx + 5.5, hy + 2.5, hx + 12, hy + 6.8, 200, 110, width=1)
+            p.stroke(hx + 13, hy + 3, hx + 10, hy + 4.2, hx + 7.6, hy + 3.8, fill=lip, width=0.6,
+                     smooth=True)
+        else:   # smile
+            p.stroke(hx + 13, hy + 3, hx + 9.6, hy + 4.6, hx + 6.4, hy + 3.8, hx + 5.6, hy + 2.9,
+                     fill=lip, width=0.6, smooth=True)
 
         ex, ey = hx + 3.2, hy - 1.8
         eyes = lk["eyes"]
         if eyes == "happy":
-            p.arc(ex - 2.8, ey - 1.2, ex + 2.8, ey + 3.6, 20, 140, width=1.5)
+            p.arc(ex - 2.6, ey - 1.2, ex + 2.6, ey + 3.4, 20, 140, width=0.9, color=OUTLINE)
         elif eyes == "closed":
-            p.arc(ex - 2.8, ey - 3, ex + 2.8, ey + 1.4, 200, 140, width=1.4)
+            p.arc(ex - 2.6, ey - 2.8, ex + 2.6, ey + 1.4, 200, 140, width=0.9, color=OUTLINE)
+            p.stroke(ex - 2.3, ey + 0.3, ex - 3.2, ey + 0.9, fill=OUTLINE, width=0.5)
         elif eyes == "dead":
-            p.stroke(ex - 2, ey - 2, ex + 2, ey + 2, fill=LINE, width=1.3)
-            p.stroke(ex - 2, ey + 2, ex + 2, ey - 2, fill=LINE, width=1.3)
+            p.stroke(ex - 1.8, ey - 1.8, ex + 1.8, ey + 1.8, fill=OUTLINE, width=0.9)
+            p.stroke(ex - 1.8, ey + 1.8, ex + 1.8, ey - 1.8, fill=OUTLINE, width=0.9)
         else:
-            p.circle(ex, ey, 3.1, fill="white")
-            p.circle(ex + 0.5, ey + 0.2, 2.2, fill=EYE_IRIS, outline=None)
-            p.circle(ex + 0.7, ey + 0.3, 1.1, fill=NOSE, outline=None)
-            p.circle(ex + 1.3, ey - 0.8, 0.7, fill="white", outline=None)
+            p.oval(ex - 2.5, ey - 2.7, ex + 2.5, ey + 2.6, fill="#FBF7F0", outline=OUTLINE, width=0.6)
+            p.oval(ex - 1.5, ey - 2.4, ex + 2.4, ey + 2.4, fill=EYE_IRIS, outline=None)
+            p.oval(ex - 0.6, ey - 1.6, ex + 1.9, ey + 1.6, fill=shade(EYE_IRIS, 0.35), outline=None)
+            p.circle(ex + 1.2, ey - 1.1, 0.75, fill="white", outline=None)
+            p.circle(ex - 0.4, ey + 1.2, 0.35, fill="white", outline=None)
             if eyes == "sleepy":   # heavy eyelid
-                p.blob(ex - 3.4, ey - 3.6, ex + 3.4, ey - 3.6, ex + 3.4, ey - 0.2,
-                       ex - 3.4, ey - 0.2, fill=FUR, outline=None)
-                p.stroke(ex - 3, ey - 0.3, ex + 3, ey - 0.3, fill=LINE, width=1)
-        p.arc(ex - 3.2, ey - 5.5, ex + 3.2, ey - 1.5, 30, 120, width=1.1)       # brow
+                p.blob(ex - 2.9, ey - 3.2, ex + 2.9, ey - 3.2, ex + 2.9, ey - 0.1, ex - 2.9, ey - 0.1,
+                       fill=FUR, outline="")
+                p.stroke(ex - 2.6, ey - 0.2, ex + 2.6, ey - 0.2, fill=OUTLINE, width=0.7)
+            else:
+                p.arc(ex - 2.6, ey - 2.9, ex + 2.6, ey + 2.6, 25, 130, width=0.8, color=OUTLINE)
+        # brow: a little tuft of darker fur
+        if eyes == "sad":      # worried brow
+            p.stroke(ex - 2.6, ey - 3.6, ex + 2.2, ey - 5, fill=BROW, width=1.1)
+        else:
+            p.stroke(ex - 2.8, ey - 4, ex, ey - 4.8, ex + 2.6, ey - 4.2, fill=BROW, width=1.1,
+                     smooth=True)
 
-        if ears:   # near ear: stands up and back, tip folds forward
-            p.blob(hx - 6, hy - 3.5, hx - 9.5, hy - 9.5, hx - 9, hy - 14, hx - 5.5, hy - 13.5 + flop,
-                   hx - 1.5, hy - 11 + flop, hx - 1, hy - 7, fill=EAR)
-            p.blob(hx - 7, hy - 8.5, hx - 5.5, hy - 12.2 + flop, hx - 2.5, hy - 10.5 + flop,
-                   hx - 4.5, hy - 7.5, fill="#8F5426", outline=None)
+        if ears:
+            self.ears_near(p, hx, hy, style, flop)
         self.draw_outfit(p, hx, hy, lk)
         return hx, hy
 
+    def neckwear(self):
+        return "collar"
+
     def draw_outfit(self, p, hx, hy, lk):
         kind = self.outfit_now()
+        if kind in ("santa", "party", "witch"):
+            hx, hy = hx + 0.5, hy + 1.0     # settle the hat onto his head
         if kind == "santa":
             p.blob(hx - 8.5, hy - 8.5, hx + 7, hy - 9.5, hx + 1.5, hy - 16, hx - 5, hy - 19.5,
                    hx - 11.5, hy - 17.5, fill="#D7263D", outline="#8E1426")
@@ -2483,101 +2771,193 @@ class Buddy:
                              fill=col, outline=None)
                 p.circle(fx, fy, 1, fill="#FFF3B0", outline=None)
 
+    # ----- poses (his grid is 52 x 40, facing right, ground at about y = 38.5) -----
     def draw_dog(self, p, now, lk):
         trot = self.walk
         step = math.sin(self.phase)
         bob = abs(step) * -1.2 * trot if trot > 0.15 else math.sin(now * 2.5) * 0.4
+        b = bob
 
-        def leg(x, phase_sign, color):
-            swing = step * phase_sign * 2.2 * trot
-            lift = max(0.0, step * phase_sign) * 1.8 * trot
-            self.limb(p, x, 27 + bob, x + swing, 37 - lift, color=color)
+        def swing(sign):
+            return step * sign * 0.32 * trot
 
-        self.tail(p, (13, 22 + bob), [(13, 22 + bob), (8, 18 + bob), (6.5, 12 + bob),
-                                      (9, 8 + bob)], now, lk)
-        leg(18, 1, FUR_DARK)
-        leg(35, -1, FUR_DARK)
-        p.oval(11, 18.5 + bob, 39, 32 + bob, fill=FUR)
-        p.oval(29, 20.5 + bob, 39.5, 31.5 + bob, fill=CREAM, outline=None)
-        leg(15, -1, FUR)
-        leg(32, 1, FUR)
-        self.collar(p, 31, 16.5 + bob, 35, 23.5 + bob)
+        def hind(x, sign, color, w):
+            a = swing(sign)
+            pts = rotate([x, 26 + b, x - 1.8, 30.5 + b, x - 3.4, 33.6 + b, x - 2.6, 37.4], x,
+                         26 + b, a)
+            pts[-1] = min(pts[-1], 37.4) - max(0.0, step * sign) * 1.6 * trot
+            self.leg(p, pts, color, w)
+
+        def front(x, sign, color, w):
+            a = swing(sign)
+            pts = rotate([x, 25 + b, x + 0.3, 31 + b, x + 0.2, 37.4], x, 25 + b, a)
+            pts[-1] = min(pts[-1], 37.4) - max(0.0, step * sign) * 1.8 * trot
+            self.leg(p, pts, color, w)
+
+        self.tail(p, (13, 21 + b), [(13, 21 + b), (9.6, 17 + b), (8.4, 12 + b), (10, 7.6 + b)],
+                  now, lk, width=3.6)
+        hind(18.6, 1, FUR_DARK, 3.4)
+        front(31.2, -1, FUR_DARK, 3.3)
+        a = swing(-1)
+        thigh = rotate([11.6, 24 + b, 13, 20.2 + b, 18, 20.2 + b, 21.6, 24.4 + b, 21, 29 + b,
+                        17.4, 31.2 + b, 13.4, 29.6 + b], 17, 24 + b, a * 0.4)
+        ink = Ink(p)
+        ink.blob([11.4, 23 + b, 12.6, 19.6 + b, 17, 18.2 + b, 24, 18.6 + b, 29.6, 17 + b,
+                  33.6, 14 + b, 37, 11 + b, 41.6, 13.6 + b, 41, 19 + b, 38.6, 23.4 + b]
+                 + tufts(38.4, 25 + b, 35.6, 31 + b, 3, 1.4, side=-1)
+                 + [33, 31.4 + b, 28, 30 + b, 22.4, 29.2 + b, 17.6, 30.6 + b, 13, 29 + b], FUR)
+        ink.blob(thigh, FUR)
+        ink.draw()
+        p.blob(12.6, 20.6 + b, 17, 19 + b, 24, 19.4 + b, 29.8, 17.8 + b, 33.4, 15.2 + b,
+               31.4, 19.4 + b, 24.4, 21.2 + b, 18, 21.4 + b, 14, 23 + b,
+               fill=FUR_SHADE, outline="")                                      # darker back
+        p.blob(21, 28.4 + b, 27, 28.8 + b, 32, 29.8 + b, 27.6, 30.2 + b, 22, 29.4 + b,
+               fill=CREAM, outline="")                                            # pale belly
+        self.spots(p, [(17, 22 + b, 1.8), (24, 26 + b, 1.5), (14, 26 + b, 1.2),
+                       (30, 22.5 + b, 1.1)])
+        hind(17.4, -1, FUR, 3.9)
+        p.blob(*thigh, fill=FUR, outline="")                     # thigh over the top of the leg
+        p.stroke(*rotate([20.6, 23.6 + b, 21.4, 26.6 + b, 20, 29.4 + b], 17, 24 + b, a * 0.4),
+                 fill=FUR_SHADE, width=0.7, smooth=True)
+        front(34, 1, FUR, 3.8)
+        p.blob(31, 21 + b, 35.6, 20.6 + b, 37.4, 25 + b, 35, 28 + b, 31.6, 27 + b,
+               fill=FUR, outline="")                             # shoulder over the top of the leg
+        p.blob(36.4, 19.4 + b, 39.6, 20 + b, 39.4, 23.6 + b,
+               *tufts(38.6, 25 + b, 35.8, 30.4 + b, 3, 1.2, side=-1),
+               34.6, 28.6 + b, 34.4, 24 + b, fill=CREAM, outline="")             # chest ruff
+        self.collar(p, 32.2, 16.8 + b, 38.4, 21.4 + b)
         tilt = 0.8 if lk["mouth"] == "open" else 0
-        return self.draw_head(p, 37 + lk["head_dx"], 12.5 + bob - tilt + lk["head_dy"],
+        return self.draw_head(p, 37 + lk["head_dx"], 12.5 + b - tilt + lk["head_dy"],
                               lk, now, flop=step * trot)
 
     def draw_sitting(self, p, now, lk):
         pose = lk["pose"]
-        self.tail(p, (14, 36), [(14, 36), (8, 37), (4.5, 34), (6, 30.5)], now, lk, width=4)
-        p.oval(10, 24, 27, 38.5, fill=FUR)                     # haunch
-        p.oval(17, 13.5, 36, 36.5, fill=FUR)                   # upright body
-        p.oval(27.5, 17, 36.5, 34, fill=CREAM, outline=None)    # chest
+        self.tail(p, (14, 36), [(14, 36), (8.6, 37.2), (5, 35.4), (5, 31.4)], now, lk, width=3.4)
+        perch = pose == "perch"
+        if perch:      # front legs dangle over the window's edge
+            sw = math.sin(now * 2.2) * 1.6
+            self.limb(p, 31, 28, 30.6 - sw, 45, color=FUR_DARK, width=3.3)
+        elif pose == "beg":
+            self.limb(p, 31, 22, 35.5, 24, 37.5, 20.5, color=FUR_DARK, width=3.3)
+        else:
+            self.leg(p, [31.2, 24, 31.4, 31, 31.4, 37.3], FUR_DARK, 3.3)
+        thigh = [11.4, 33, 12.6, 27.4, 17.6, 24.4, 23.4, 27, 25.2, 32.6, 23.4, 37.4, 16, 38.5,
+                 12, 37.6]
+        ink = Ink(p)
+        ink.blob([10.6, 34, 12.4, 28.4, 17, 22.6, 23.6, 18.4, 28.6, 14.6, 33.2, 10.4, 40, 10.6,
+                  40.6, 16.4, 39, 21.4]
+                 + tufts(38.8, 22.6, 37.2, 31.4, 3, 1.4, side=-1)
+                 + [35.6, 35.4, 30, 38.2, 19, 38.6, 12.4, 37.8], FUR)
+        ink.blob(thigh, FUR)
+        ink.draw()
+        p.blob(12.2, 30.4, 15, 25.4, 20.4, 20.6, 26.4, 16.2, 31.4, 12.6, 30.4, 16.4, 25.6, 20.6,
+               20, 24.6, 15, 29.4, fill=FUR_SHADE, outline="")                 # darker back
+        self.spots(p, [(14, 30, 1.6), (21, 22, 1.6), (23, 29, 1.3)])
         if pose == "scratch":    # back leg scratching behind the ear
             s = math.sin(now * 30) * 1.4
-            self.limb(p, 20, 31, 25, 22 + s, 28, 17 + s, smooth=True)
-        else:
-            p.oval(19, 35.5, 28.5, 39, fill=CREAM)              # back paw
-        self.limb(p, 30, 26, 30.5, 37.2, color=FUR_DARK)        # far front leg
-        if pose == "beg":
-            self.limb(p, 31, 22, 35.5, 24, 37.5, 20.5, smooth=True, color=FUR_DARK)
-            self.limb(p, 33, 23, 38, 25, 40, 21.5, smooth=True)
+            self.limb(p, 20, 31, 25, 22 + s, 28, 17 + s, smooth=True, width=3.6)
+            p.blob(*thigh, fill=FUR, outline="")
+        elif not perch:
+            p.blob(*thigh, fill=FUR, outline="")
+            self.paw(p, 29.6, 38.5)                                  # back paw, flat on the ground
+            p.blob(*thigh[8:12], 26.4, 37.2, 23.2, 38, fill=FUR, outline="")
+        p.stroke(23.6, 27.6, 25, 31.4, 23.8, 35.6, fill=FUR_SHADE, width=0.7, smooth=True)
+        p.blob(31, 18.6, 36.2, 17.6, 38.4, 22, 36.6, 26.4, 32, 26.2, fill=FUR, outline="")  # shoulder
+        p.blob(36.2, 17.6, 39.8, 18.2, 39.6, 21.4, *tufts(38.8, 22.6, 37.4, 31, 3, 1.2, side=-1),
+               35.6, 34, 33.4, 30, 33.6, 22.4, fill=CREAM, outline="")               # chest ruff
+        if perch:
+            sw = math.sin(now * 2.2) * 1.6
+            self.limb(p, 34.6, 28, 35 + sw, 45.5, width=3.7)
+        elif pose == "wave":       # waving hello
+            w = math.sin(now * 10) * 2.2
+            self.limb(p, 34, 24.6, 37.6, 17 + w, 38.8, 11 + w, width=3.7)
+        elif pose == "beg":
+            self.limb(p, 33.8, 23.6, 38.2, 25.4, 40.4, 21.4, width=3.7)
         elif pose == "paw":   # offers his paw
-            self.limb(p, 33, 24, 39, 22.5, 43, 20.5, smooth=True)
+            self.limb(p, 34, 24.6, 39.2, 22.8, 43.2, 20.6, width=3.7)
         else:
-            self.limb(p, 33.5, 26, 34, 37.2)
-        self.collar(p, 31, 13.5, 35, 20.5)
+            self.leg(p, [34.8, 24.6, 35, 31, 35, 37.3], FUR, 3.7)
+        self.collar(p, 32, 15, 38.4, 19.6)
         tilt = -1.2 if pose == "scratch" else 0
         return self.draw_head(p, 37 + lk["head_dx"], 10.5 + tilt + lk["head_dy"], lk, now)
 
     def draw_bow(self, p, now, lk):
         """Play bow / big stretch: front down, bottom up."""
-        self.tail(p, (13, 18), [(13, 18), (9.5, 12), (9, 6), (12, 3)], now, lk)
-        self.limb(p, 17, 22, 17, 37.2, color=FUR_DARK)
-        self.limb(p, 14.5, 22, 14.5, 37.2)
-        p.blob(10, 21, 15, 15.5, 27, 18.5, 39, 26, 40, 32.5, 31, 34, 21, 29, 12, 27, fill=FUR)
-        p.oval(28, 25, 40, 33, fill=CREAM, outline=None)
-        self.limb(p, 33, 32, 45, 36.6, color=FUR_DARK)
-        self.limb(p, 35, 33, 47.5, 37.4)
-        self.collar(p, 34, 23, 37.5, 29)
-        return self.draw_head(p, 40, 24, lk, now)
+        self.tail(p, (13, 17.6), [(13, 17.6), (9.6, 12), (9.2, 6.4), (11.6, 3)], now, lk, width=3.4)
+        self.leg(p, [17.6, 21, 16.2, 28.6, 17.2, 37.3], FUR_DARK, 3.3)
+        self.limb(p, 33, 31.6, 39, 34.6, 44.4, 36, color=FUR_DARK, width=3.2)
+        ink = Ink(p)
+        ink.blob([10.6, 20, 12.4, 15.6, 18, 15, 26, 18.6, 33, 22.6, 37, 20, 43, 22.6, 42.6, 28.6]
+                 + tufts(41.6, 30.4, 37.4, 34.6, 3, 1.3, side=-1)
+                 + [33, 34.2, 27, 30.6, 20.4, 26.6, 14, 26], FUR)
+        thigh = [10.8, 20.6, 12.6, 16.6, 17.6, 16.4, 20.6, 20.4, 19.4, 25.6, 14.6, 27, 11.6, 24.6]
+        ink.blob(thigh, FUR)
+        ink.draw()
+        p.blob(12.4, 16.6, 18, 16, 26, 19.4, 32.4, 23.4, 26, 21.6, 18, 18.4, 13.6, 19,
+               fill=FUR_SHADE, outline="")
+        self.leg(p, [15.2, 22, 13.4, 29.4, 14.2, 37.3], FUR, 3.7)
+        p.blob(*thigh, fill=FUR, outline="")
+        self.limb(p, 35, 32.6, 41.4, 35.4, 47.4, 36.8, width=3.6)
+        p.blob(38, 27.6, 41.8, 29.4, *tufts(41.4, 30.6, 38, 33.8, 2, 1.1, side=-1), 35.6, 32,
+               fill=CREAM, outline="")
+        self.collar(p, 34.4, 23.4, 38.6, 30.4)
+        return self.draw_head(p, 40 + lk["head_dx"], 24 + lk["head_dy"], lk, now)
 
     def draw_belly(self, p, now, lk):
         """Lying on his back - for rolling over and playing dead."""
-        p.outlined_stroke(13, 33, 7, 35.5, 3.5, 33, fill=FUR, width=4, smooth=True)
+        self.tail(p, (13, 33), [(13, 33), (8.4, 35.4), (4.4, 34.6), (3, 32.4)], now,
+                  dict(lk, wag_amp=lk["wag_amp"] * 0.5), width=3.2)
         w = (lambda i: math.sin(now * 16 + i * 1.7) * 1.6) if lk["legs_wiggle"] else (lambda i: 0)
-        for i, x in enumerate((17, 31)):
-            self.limb(p, x, 29, x + w(i), 20, color=FUR_DARK, width=4)
-        p.oval(11, 25, 40, 37.5, fill=FUR)
-        p.oval(15, 25.5, 36, 31.5, fill=CREAM, outline=None)
-        for i, x in enumerate((20, 34)):
-            self.limb(p, x, 28, x + w(i + 2), 19, width=4)
-        p.blob(35, 31, 33, 36.5, 37.5, 37.5, 39.5, 33, fill=EAR)   # floppy ear
+        self.limb(p, 18.6, 29, 17.4 + w(0), 24, 19 + w(0), 20, color=FUR_DARK, width=3.3)
+        self.limb(p, 31.6, 29, 31 + w(1), 20.4, color=FUR_DARK, width=3.2)
+        ink = Ink(p)
+        ink.blob([11, 31.4, 13.4, 26.4, 20, 24.6, 28, 24.4, 35, 25.4, 40.4, 28.4, 40.6, 34.4,
+                  35, 37.6, 26, 38.4, 17, 38.2, 12, 36.2], FUR)
+        ink.draw()
+        p.blob(14.6, 27.6, 20, 25.4, 28, 25.2, 34.6, 26.4, 33, 29.4, 25, 29.8, 17, 30.4,
+               fill=CREAM, outline="")                                    # his tummy, facing up
+        p.blob(12.6, 35, 20, 37.4, 30, 37.6, 37, 36.6, 30, 36.4, 20, 36.2, fill=FUR_SHADE,
+               outline="")
+        self.limb(p, 21.4, 28.4, 20 + w(2), 23.4, 22 + w(2), 19, width=3.7)
+        self.limb(p, 34.6, 28, 35 + w(3), 19, width=3.6)
+        ear = PAW if False else EAR
+        p.blob(36.6, 30.6, 34, 35.4, 36.4, 38.4, 39.4, 37.4, 39.8, 33.4, fill=ear, outline=OUTLINE,
+               width=0.75)                                                # ear flopped on the floor
         return self.draw_head(p, 42, 29.5, lk, now, ears=False)
 
     def draw_lying(self, p, now, lk, asleep=False):
         breathe = math.sin(now * 1.6) * 0.5
         if asleep:   # tail curled along the ground
-            p.outlined_stroke(13, 31, 8, 34, 7, 37, 14, 38, fill=FUR, width=4.2, smooth=True)
+            ink = Ink(p)
+            ink.blob(tube([(13, 33), (8.4, 35.4), (8, 37.8), (14, 38.6)], 3.4, 2.4), FUR)
+            ink.draw()
+            p.blob(*tube([(9.4, 37.4), (11.6, 38.4), (14, 38.6)], 1.6, 1.2), fill=FUR_LIGHT,
+                   outline="")
         else:
-            self.tail(p, (13, 31), [(13, 31), (8, 30), (5, 27), (6, 23)], now, lk)
-        p.oval(10, 25 - breathe, 40, 38, fill=FUR)
-        p.oval(30, 29, 40, 37.5, fill=CREAM, outline=None)
-        p.oval(36, 35, 44, 38.8, fill=CREAM)
-        p.oval(39, 34.4, 47, 38.2, fill=CREAM)
-        p.stroke(31, 25, 34, 31, fill=COLLAR, width=3.2)
-        hy = 26.5 if asleep else 24
+            self.tail(p, (13, 31), [(13, 31), (8.4, 30), (5.4, 27), (6, 22.6)], now, lk, width=3.4)
+        self.limb(p, 31, 33.4, 37, 35.4, 42.4, 36.4, color=FUR_DARK, width=3.2)
+        thigh = [11, 33.4, 12.6, 28.6, 18, 27, 23.6, 30, 24.4, 35.4, 21, 38.5, 14, 38.5]
+        ink = Ink(p)
+        ink.blob([10.2, 33, 12.6, 27.4 - breathe, 20, 25.4 - breathe, 28, 24.6 - breathe,
+                  33.6, 22.6 - breathe, 38.6, 24.6, 39.6, 29.4]
+                 + tufts(39.2, 30.6, 37, 35.4, 2, 1.2, side=-1)
+                 + [33, 37.8, 24, 38.6, 14, 38.6, 11, 36.6], FUR)
+        ink.blob(thigh, FUR)
+        ink.draw()
+        p.blob(12.6, 28, 20, 26.2 - breathe, 28, 25.4 - breathe, 33.4, 23.4 - breathe, 28, 27.4,
+               20, 28.4, 14, 30.4, fill=FUR_SHADE, outline="")
+        self.spots(p, [(16, 31, 1.6), (23, 30, 1.4), (28, 28, 1.1)])
+        self.paw(p, 27.4, 38.6)
+        p.blob(*thigh, fill=FUR, outline="")
+        p.stroke(23.4, 30.6, 24.2, 34.4, 22.4, 37.4, fill=FUR_SHADE, width=0.7, smooth=True)
+        self.limb(p, 33.6, 34.6, 40, 36.8, 46.2, 37.4, width=3.6)
+        p.blob(35.4, 28, 38.8, 28.6, 38.6, 31.6, 36.8, 34.4, 34.2, 33.6, fill=CREAM, outline="")
         if asleep:
-            p.blob(30, 22, 28, 16, 32, 15.5, 35, 19, fill=EAR)
-            p.circle(37, hy, 8.8, fill=FUR)
-            p.oval(38.5, hy + 1, 49, hy + 8.2, fill=CREAM)
-            p.oval(46, hy + 1, 50, hy + 4.2, fill=NOSE, outline=None)
-            if self.petting:   # smiles in his sleep
-                p.arc(43, hy + 3.5, 48.5, hy + 7, 200, 110, width=1)
-            p.arc(37.5, hy - 3.5, 43, hy + 0.5, 200, 140, width=1.2)
-            p.blob(32, 20, 33, 17, 37.5, 18, 38.5, 24, 35, 26, fill=EAR)
-            self.draw_outfit(p, 37, hy + 1.8, {"eyes": "closed"})
-            return 37, hy
-        return self.draw_head(p, 37.5, hy, lk, now)
+            self.collar(p, 31.6, 24.6, 35.6, 30.6)
+            ears_down = dict(lk, eyes="closed", mouth="smile" if self.petting else "sleep")
+            return self.draw_head(p, 36.4, 29.2, ears_down, now, flop=2.4)
+        self.collar(p, 30.8, 25.4, 35.6, 31.2)
+        return self.draw_head(p, 37.5, 24, lk, now)
 
     def draw_hearts(self, c, now):
         alive = []

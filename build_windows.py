@@ -63,10 +63,10 @@ version = re.search(r'^VERSION = "([^"]+)"', open("pointer_buddy.py", encoding="
 print(f"Building Pointer Buddy {version} with Python {sys.version.split()[0]} ({sys.executable})")
 
 # --- 1. PyInstaller -------------------------------------------------------
-step("Installing the packaging tool (PyInstaller)")
+step("Installing the packaging tool (PyInstaller) and Pillow (for Buddy's smooth edges)")
 if subprocess.call([sys.executable, "-m", "pip", "install", "--upgrade", "--quiet",
-                    "pyinstaller"]) != 0:
-    fail("couldn't install PyInstaller (are you online?)")
+                    "pyinstaller", "pillow"]) != 0:
+    fail("couldn't install PyInstaller and Pillow (are you online?)")
 
 # --- 2. Anaconda / Miniconda keep some DLLs where PyInstaller doesn't look ----
 extra = []
@@ -95,7 +95,9 @@ for folder in ("build", os.path.join("dist", "Pointer Buddy")):
 cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
        "--name", "Pointer Buddy", "--icon", "buddy.ico",
        "--add-data", "sounds;sounds", "--add-data", "buddy.ico;.",
-       "--hidden-import", "faulthandler"] + extra + ["pointer_buddy.py"]
+       "--hidden-import", "faulthandler", "--hidden-import", "PIL.Image",
+       "--hidden-import", "PIL.ImageDraw", "--hidden-import", "PIL.ImageFont",
+       "--hidden-import", "PIL.ImageColor"] + extra + ["pointer_buddy.py"]
 if subprocess.call(cmd, env=env) != 0:
     fail("PyInstaller couldn't package Buddy (see the messages above)")
 exe = os.path.join("dist", "Pointer Buddy", "Pointer Buddy.exe")

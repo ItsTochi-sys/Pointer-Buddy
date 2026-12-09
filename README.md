@@ -24,6 +24,10 @@ listed under **Releases**, you can download the Windows or Mac zip from there in
    permanent (e.g. Documents), and double-click **pointer_buddy.py**.
 3. Buddy appears, the black window closes by itself, and he puts a
    **Pointer Buddy** shortcut on your desktop and in the Start menu.
+4. For his smooth, soft edges Buddy uses the free **Pillow** library. If it's
+   missing he installs it by himself the first time, and looks smooth from the next
+   start (or run `py -m pip install pillow` yourself). You can switch smooth edges
+   off under Settings → Look.
 
 Prefer a normal installer (no Python needed)? See *Making installers* below,
 or grab `PointerBuddySetup-x.y.z.exe` from Releases if one is attached.
